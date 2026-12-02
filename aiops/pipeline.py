@@ -111,15 +111,28 @@ def detect(events: list[Event], window: int = 60, z: float = 6.0, min_count: int
     return sorted(anomalies, key=lambda a: a.minute)
 
 
-def correlate(anomalies: list[Anomaly], events: list[Event], gap_min: int = 5, deploy_lookback: int = 15) -> list[Incident]:
+def correlate(
+    anomalies: list[Anomaly],
+    events: list[Event],
+    gap_min: int = 5,
+    deploy_lookback: int = 15,
+) -> list[Incident]:
+    # Anomalies close in time are one incident, not N pages.
     incidents: list[Incident] = []
     for a in anomalies:
-        if incidents and a.minute - incidents[-1].end <= timedelta(minutes=gap_min):
-            incidents[-1].anomalies.append(a)
-            incidents[-1].end = max(incidents[-1].end, a.minute)
+        last = incidents[-1] if incidents else None
+        if last and a.minute - last.end <= timedelta(minutes=gap_min):
+            last.anomalies.append(a)
+            last.end = max(last.end, a.minute)
         else:
             incidents.append(Incident(a.minute, a.minute, [a]))
+
+    # A deploy shortly before an incident is the first suspect.
     deploys = [e for e in events if e.service == "deploy"]
+    lookback = timedelta(minutes=deploy_lookback)
     for inc in incidents:
-        inc.deploys = [d for d in deploys if timedelta(0) <= inc.start - d.ts <= timedelta(minutes=deploy_lookback)]
+        inc.deploys = [
+            d for d in deploys
+            if timedelta(0) <= inc.start - d.ts <= lookback
+        ]
     return incidents
